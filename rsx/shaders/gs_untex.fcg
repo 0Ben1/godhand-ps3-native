@@ -1,0 +1,32 @@
+// PS2 GS Untextured Fragment Program (NV40 / RSX fp40)
+//
+// - ZERO uniforms -> ZERO RSX microcode patching stalls
+// - ZERO ?: / sign() / value-selecting if -> 100% cgcomp-safe
+// - Pre-blend branchless clip() supporting all 8 PS2 ATST modes
+// - Single final oColor assignment -> avoids cgcomp oCol/R0 collision
+// - Remember: strip SRC2 bit 31 via rsxkit_fp_fix_perspective() on upload!
+
+void main(
+    float4 iCol      : COLOR0,
+    float4 iUVQ      : TEXCOORD0, // .w = fogKeep (1.0 when FGE=0)
+    float4 iAlpha    : TEXCOORD3, // (aref, linSign, absSign, bias)
+    float4 iFogScale : TEXCOORD5, // (fogR, fogG, fogB, alphaScale)
+    out float4 oColor : COLOR
+)
+{
+    float4 c = iCol;
+
+    // Exact pre-blend PS2 alpha test on unscaled [0..1] (0..255) alpha
+    float d  = c.a - iAlpha.x;
+    float ad = abs(d);
+    clip(d * iAlpha.y + ad * iAlpha.z + iAlpha.w);
+
+    // Fog blend (no-op when iUVQ.w == 1.0)
+    float3 rgb = lerp(iFogScale.rgb, c.rgb, iUVQ.w);
+
+    // PS2 alpha scale (0..128 -> 0..1 when ABE uses As; 1.0 otherwise)
+    float a = saturate(c.a * iFogScale.w);
+
+    float4 outC = float4(rgb, a);
+    oColor = outC;
+}

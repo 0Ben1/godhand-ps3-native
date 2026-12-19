@@ -1,0 +1,23 @@
+// PS2 GS 2D-LUT Multi-Pass Self-RTT T8H Alpha Composer (NV40 / RSX fp40)
+//
+// Resolves K in [0..7] coalesced depth-tested T8H alpha LUT passes in ONE GPU pass:
+//   TEXUNIT0 (scratchRt): .x = initial 8-bit alpha A0/255, .w = (K * 32)/255
+//   TEXUNIT1 (256x8 LUT): row k holds f^k(0..255) in A channel (identity remap)
+// Output is written with GCM_COLOR_MASK_A so dstRt RGB is 100% untouched.
+// - Compile with: cgcomp -f -Wcg,-nofastprecision
+// - Remember: strip SRC2 bit 31 via rsxkit_fp_fix_perspective() on upload!
+
+void main(
+    float2 iUV : TEXCOORD0,
+    uniform sampler2D sTex  : TEXUNIT0,
+    uniform sampler2D sClut : TEXUNIT1,
+    out float4 oColor : COLOR
+)
+{
+    float4 s = tex2D(sTex, iUV);
+    float2 lutUV = float2(
+        s.x * (255.0 / 256.0) + (0.5 / 256.0),
+        s.w * (255.0 / 256.0) + (0.5 / 8.0)
+    );
+    oColor = tex2D(sClut, lutUV);
+}

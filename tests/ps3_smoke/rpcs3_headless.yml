@@ -1,0 +1,6 @@
+Miscellaneous:
+  Automatically start games after boot: true
+  Exit RPCS3 when process finishes: true
+  Silence All Logs: false
+  Show shader compilation hint: false
+  Show PPU compilation hint: false

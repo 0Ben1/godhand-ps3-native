@@ -1,0 +1,13 @@
+// PS2 GS Display & RT Blit Fragment Program
+// Alpha=1.0 for display blits is supplied in hardware via GCM_TEXTURE_REMAP_TYPE_ONE;
+// CPU->GPU RT sync uses GCM_TEXTURE_REMAP_TYPE_REMAP to preserve exact PS2 alpha.
+// Remember rsxkit_fp_fix_perspective() on upload!
+
+void main(
+    float2 iUV : TEXCOORD0,
+    uniform sampler2D sTex : TEXUNIT0,
+    out float4 oColor : COLOR
+)
+{
+    oColor = tex2D(sTex, iUV);
+}

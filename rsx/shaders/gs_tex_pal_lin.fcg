@@ -1,0 +1,71 @@
+// PS2 GS Paletted (B8 + CLUT Atlas) 4-Tap Bilinear Fragment Program (NV40 / RSX fp40)
+//
+// - Compile with: cgcomp -f -Wcg,-nofastprecision
+// - ZERO uniforms (except sampler2D) -> ZERO RSX microcode patching stalls
+// - ZERO ?: / sign() / value-selecting if -> 100% cgcomp-safe
+// - TEXUNIT0: B8 8-bit index texture (MUST be GCM_TEXTURE_NEAREST; hardware wrapS/wrapT
+//   handles PS2 REPEAT and CLAMP natively across all 4 bilinear taps!)
+// - TEXUNIT1: 256x1 A8R8G8B8 row slice of GDDR3 CLUT Atlas (GCM_TEXTURE_NEAREST, CLAMP)
+// - TEXCOORD6 (iTexDim): carries (texW, texH, 1/texW, 1/texH) when REGION_REPEAT is off
+//   (bilinear + REGION_REPEAT falls back to A8R8G8B8 gs_tex.fcg on PPU)
+// - Remember: strip SRC2 bit 31 via rsxkit_fp_fix_perspective() on upload!
+
+void main(
+    float4 iUVQ      : TEXCOORD0, // (s, t, q, fogKeep)
+    float4 iC0       : TEXCOORD1, // ZZogl 2-MAD mul term
+    float4 iC1       : TEXCOORD2, // ZZogl 2-MAD add term
+    float4 iAlpha    : TEXCOORD3, // (aref, linSign, absSign, bias)
+    float4 iClamp    : TEXCOORD4, // (minU, minV, maxU, maxV)
+    float4 iFogScale : TEXCOORD5, // (fogR, fogG, fogB, alphaScale)
+    float4 iTexDim   : TEXCOORD6, // (texW, texH, invTexW, invTexH)
+    uniform sampler2D sTex  : TEXUNIT0,
+    uniform sampler2D sClut : TEXUNIT1,
+    out float4 oColor : COLOR
+)
+{
+    // Perspective-correct UV (iUVQ.z == 1.0 for FST=1 UV and sprites)
+    float2 uv = iUVQ.xy / iUVQ.z;
+
+    // Optional PS2 REGION_CLAMP (no-op when iClamp == (-1e5,-1e5,1e5,1e5))
+    uv = clamp(uv, iClamp.xy, iClamp.zw);
+
+    // Manual 4-tap texel-center coordinates (hardware REPEAT / CLAMP_TO_EDGE on TEXUNIT0)
+    float2 tc   = uv * iTexDim.xy - 0.5;
+    float2 fl   = floor(tc);
+    float2 f    = tc - fl;
+    float2 uvLo = clamp((fl + 0.5) * iTexDim.zw, iClamp.xy, iClamp.zw);
+    float2 uvHi = clamp((fl + 1.5) * iTexDim.zw, iClamp.xy, iClamp.zw);
+
+    // Fetch 4 nearest B8 palette indices -> vector MAD -> 4 CLUT RGBA lookups
+    float4 idx4;
+    idx4.x = tex2D(sTex, uvLo).x;
+    idx4.y = tex2D(sTex, float2(uvHi.x, uvLo.y)).x;
+    idx4.z = tex2D(sTex, float2(uvLo.x, uvHi.y)).x;
+    idx4.w = tex2D(sTex, uvHi).x;
+    float4 clutU = idx4 * (255.0 / 256.0) + (0.5 / 256.0);
+
+    float4 c00 = tex2D(sClut, float2(clutU.x, 0.5));
+    float4 c10 = tex2D(sClut, float2(clutU.y, 0.5));
+    float4 c01 = tex2D(sClut, float2(clutU.z, 0.5));
+    float4 c11 = tex2D(sClut, float2(clutU.w, 0.5));
+
+    // Bit-exact PS2 post-CLUT RGBA bilinear interpolation
+    float4 t0 = lerp(c00, c10, f.x);
+    float4 t1 = lerp(c01, c11, f.x);
+    float4 t  = lerp(t0,  t1,  f.y);
+    float4 c  = saturate(t * iC0 + iC1);
+
+    // Exact pre-blend PS2 alpha test on unscaled [0..1] (0..255) alpha
+    float d  = c.a - iAlpha.x;
+    float ad = abs(d);
+    clip(d * iAlpha.y + ad * iAlpha.z + iAlpha.w);
+
+    // Fog blend (no-op when iUVQ.w == 1.0)
+    float3 rgb = lerp(iFogScale.rgb, c.rgb, iUVQ.w);
+
+    // PS2 alpha scale (0..128 -> 0..1 when ABE uses As; 1.0 otherwise)
+    float a = saturate(c.a * iFogScale.w);
+
+    float4 outC = float4(rgb, a);
+    oColor = outC;
+}

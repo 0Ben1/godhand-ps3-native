@@ -1,0 +1,36 @@
+// PS2 GS Fast Early-Z Textured Fragment Program (NV40 / RSX fp40)
+//
+// Selected ONLY when provably 100% bit-exact equivalent to gs_tex.fcg:
+//   - No active alpha-test rejection (!ATE, ATST==ALWAYS, or provably-opaque alpha)
+//   - No REGION_REPEAT and no REGION_CLAMP (standard hardware REPEAT / CLAMP_TO_EDGE)
+//
+// Omitting KIL (clip()) re-enables NV40 hardware Early-Z / ZCULL rejection and
+// cuts interpolator + ALU cost in half on opaque geometry and high-overdraw dust/smoke!
+// - Compile with: cgcomp -f -Wcg,-nofastprecision
+// - Remember: strip SRC2 bit 31 via rsxkit_fp_fix_perspective() on upload!
+
+void main(
+    float4 iUVQ      : TEXCOORD0, // (s, t, q, fogKeep)
+    float4 iC0       : TEXCOORD1, // ZZogl 2-MAD mul term
+    float4 iC1       : TEXCOORD2, // ZZogl 2-MAD add term
+    float4 iFogScale : TEXCOORD5, // (fogR, fogG, fogB, alphaScale)
+    uniform sampler2D sTex : TEXUNIT0,
+    out float4 oColor : COLOR
+)
+{
+    // Perspective-correct UV (iUVQ.z == 1.0 for FST=1 UV and sprites)
+    float2 uv = iUVQ.xy / iUVQ.z;
+
+    // Sample decoded texture and apply ZZogl 2-MAD ps2CalcShade (TFX x TCC)
+    float4 t = tex2D(sTex, uv);
+    float4 c = saturate(t * iC0 + iC1);
+
+    // Fog blend (no-op when iUVQ.w == 1.0)
+    float3 rgb = lerp(iFogScale.rgb, c.rgb, iUVQ.w);
+
+    // PS2 alpha scale (0..128 -> 0..1 when ABE uses As; 1.0 otherwise)
+    float a = saturate(c.a * iFogScale.w);
+
+    float4 outC = float4(rgb, a);
+    oColor = outC;
+}

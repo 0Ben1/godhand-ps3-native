@@ -1,0 +1,53 @@
+// PS2 GS Textured Fragment Program (NV40 / RSX fp40)
+//
+// - Compile with: cgcomp -f -Wcg,-nofastprecision
+// - ZERO uniforms (except sampler2D) -> ZERO RSX microcode patching stalls
+// - ZERO ?: / sign() / value-selecting if -> 100% cgcomp-safe
+// - Perspective-correct ST/Q, region-repeat (pot), region-clamp
+// - ZZogl 2-MAD ps2CalcShade collapsing all 8 TFX x TCC modes into ONE MAD
+// - Pre-blend branchless clip() supporting all 8 PS2 ATST modes
+// - PS2 alpha scale (0..128 -> 0..1 when ABE uses As)
+// - Single final oColor assignment -> avoids cgcomp oCol/R0 collision
+// - Remember: strip SRC2 bit 31 via rsxkit_fp_fix_perspective() on upload!
+
+void main(
+    float4 iUVQ      : TEXCOORD0, // (s, t, q, fogKeep)
+    float4 iC0       : TEXCOORD1, // ZZogl 2-MAD mul term
+    float4 iC1       : TEXCOORD2, // ZZogl 2-MAD add term
+    float4 iAlpha    : TEXCOORD3, // (aref, linSign, absSign, bias)
+    float4 iClamp    : TEXCOORD4, // (minU, minV, maxU, maxV)
+    float4 iFogScale : TEXCOORD5, // (fogR, fogG, fogB, alphaScale)
+    float4 iRepScale : TEXCOORD6, // (invSpanU, invSpanV, spanU, spanV)
+    float4 iRepOff   : TEXCOORD7, // (ufixU, ufixV, repEnU, repEnV)
+    uniform sampler2D sTex : TEXUNIT0,
+    out float4 oColor : COLOR
+)
+{
+    // Perspective-correct UV (iUVQ.z == 1.0 for FST=1 UV and sprites)
+    float2 uv = iUVQ.xy / iUVQ.z;
+
+    // Optional PS2 REGION_REPEAT (no-op when iRepOff.zw == 0)
+    float2 uvRep = frac(uv * iRepScale.xy) * iRepScale.zw + iRepOff.xy;
+    uv = lerp(uv, uvRep, iRepOff.zw);
+
+    // Optional PS2 REGION_CLAMP (no-op when iClamp == (-1e5,-1e5,1e5,1e5))
+    uv = clamp(uv, iClamp.xy, iClamp.zw);
+
+    // Sample decoded texture and apply ZZogl 2-MAD ps2CalcShade (TFX x TCC)
+    float4 t = tex2D(sTex, uv);
+    float4 c = saturate(t * iC0 + iC1);
+
+    // Exact pre-blend PS2 alpha test on unscaled [0..1] (0..255) alpha
+    float d  = c.a - iAlpha.x;
+    float ad = abs(d);
+    clip(d * iAlpha.y + ad * iAlpha.z + iAlpha.w);
+
+    // Fog blend (no-op when iUVQ.w == 1.0)
+    float3 rgb = lerp(iFogScale.rgb, c.rgb, iUVQ.w);
+
+    // PS2 alpha scale (0..128 -> 0..1 when ABE uses As; 1.0 otherwise)
+    float a = saturate(c.a * iFogScale.w);
+
+    float4 outC = float4(rgb, a);
+    oColor = outC;
+}

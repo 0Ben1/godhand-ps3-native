@@ -1,0 +1,25 @@
+// PS2 GS Fast Early-Z Untextured Fragment Program (NV40 / RSX fp40)
+//
+// Selected ONLY when alpha-test cannot discard fragments (!ATE or ATST==ALWAYS).
+// Omitting KIL (clip()) re-enables NV40 hardware Early-Z / ZCULL rejection.
+// - Compile with: cgcomp -f -Wcg,-nofastprecision
+// - Remember: strip SRC2 bit 31 via rsxkit_fp_fix_perspective() on upload!
+
+void main(
+    float4 iCol      : COLOR0,
+    float4 iUVQ      : TEXCOORD0, // .w = fogKeep (1.0 when FGE=0)
+    float4 iFogScale : TEXCOORD5, // (fogR, fogG, fogB, alphaScale)
+    out float4 oColor : COLOR
+)
+{
+    float4 c = iCol;
+
+    // Fog blend (no-op when iUVQ.w == 1.0)
+    float3 rgb = lerp(iFogScale.rgb, c.rgb, iUVQ.w);
+
+    // PS2 alpha scale (0..128 -> 0..1 when ABE uses As; 1.0 otherwise)
+    float a = saturate(c.a * iFogScale.w);
+
+    float4 outC = float4(rgb, a);
+    oColor = outC;
+}

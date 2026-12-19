@@ -1,0 +1,14 @@
+// PS2 GS Display Blit Vertex Program (640x448 RT -> 1280x720 Display)
+// Clip-space quad vertices passed directly; letterboxing or 16:9 stretch is
+// selected by quad vertex positions.
+
+void main(
+    float4 aPos : POSITION,
+    float2 aUV  : TEXCOORD0,
+    out float4 oPos : POSITION,
+    out float2 oUV  : TEXCOORD0
+)
+{
+    oPos = aPos;
+    oUV  = aUV;
+}

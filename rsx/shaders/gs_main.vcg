@@ -1,0 +1,60 @@
+// PS2 GS Universal Vertex Program (NV40 / RSX vp40)
+//
+// Transforms PS2 GS screen-space coordinates into RSX clip-space NDC (with
+// configurable half-pixel offset baked into u_c[0]), forwards vertex RGBA and
+// homogeneous UVQ + fog factor, and precomputes ZZogl's 2-MAD ps2CalcShade
+// terms, branchless alpha-test parameters, and UV region-clamp / repeat bounds
+// via TEXCOORD1..TEXCOORD7 so Fragment Programs have ZERO uniform patching stalls!
+//
+// Uniform block u_c[9] (uploaded via rsxLoadVertexProgramParameterBlock):
+//   u_c[0]: vpScaleOff  = (2.0/rtW, -2.0/rtH, -1.0 + halfPxX*(2/rtW), 1.0 - halfPxY*(2/rtH))
+//   u_c[1]: shadeMul    = (mulRGB, mulA, biasRGB, biasA)      -- ZZogl 2-MAD c0 coeffs
+//   u_c[2]: shadeAdd    = (addRGB, addA, alphaScale, zScale)  -- ZZogl c1 + alphaScale + depth norm
+//   u_c[3]: alphaTest   = (aref_norm, linSign, absSign, bias) -- branchless clip() ATST
+//   u_c[4]: texClamp    = (minU, minV, maxU, maxV)            -- UV region clamp bounds
+//   u_c[5]: fogParams   = (fogR, fogG, fogB, fgeEnable)       -- fog color + enable (0/1)
+//   u_c[6]: repScale    = (invSpanU, invSpanV, spanU, spanV)  -- region-repeat scale
+//   u_c[7]: repOffScale = (ufixU, ufixV, repEnU, repEnV)      -- region-repeat offset/en
+//   u_c[8]: vtxXform    = (ofx, ofy, stScaleU, stScaleV)      -- SPE-direct XY offset & ST scale
+// Note: for PPU-converted vertices, zScale=1.0 and vtxXform=(0,0,1,1);
+//       for SPE-direct vertices, zScale=invMaxZ and vtxXform=(ofx,ofy,tme?stU:0,tme?stV:0).
+
+void main(
+    float4 aPos : POSITION,   // (x, y, z or zNorm, q)
+    float4 aCol : COLOR0,     // normalized RGBA (0..1)
+    float4 aFog : COLOR1,     // .x = fog factor (0=100% fog, 1=clear)
+    float2 aUV  : TEXCOORD0,  // (s, t) or normalized (u, v)
+    uniform float4 u_c[9],
+    out float4 oPos      : POSITION,
+    out float4 oCol      : COLOR0,
+    out float4 oUVQ      : TEXCOORD0, // (s, t, q, fogKeep)
+    out float4 oC0       : TEXCOORD1, // ZZogl 2-MAD multiply term
+    out float4 oC1       : TEXCOORD2, // ZZogl 2-MAD add term
+    out float4 oAlpha    : TEXCOORD3, // (aref, linSign, absSign, bias)
+    out float4 oClamp    : TEXCOORD4, // (minU, minV, maxU, maxV)
+    out float4 oFogScale : TEXCOORD5, // (fogR, fogG, fogB, alphaScale)
+    out float4 oRepScale : TEXCOORD6, // (invSpanU, invSpanV, spanU, spanV)
+    out float4 oRepOff   : TEXCOORD7  // (ufixU, ufixV, repEnU, repEnV)
+)
+{
+    float2 xy = aPos.xy - u_c[8].xy;
+    float  zN = saturate(aPos.z * u_c[2].w);
+    oPos = float4(
+        xy.x * u_c[0].x + u_c[0].z,
+        xy.y * u_c[0].y + u_c[0].w,
+        zN * 2.0 - 1.0,
+        1.0
+    );
+
+    float fogKeep = 1.0 - u_c[5].w * (1.0 - aFog.x);
+
+    oCol      = aCol;
+    oUVQ      = float4(aUV.x * u_c[8].z, aUV.y * u_c[8].w, aPos.w, fogKeep);
+    oC0       = aCol * u_c[1].xxxy + u_c[1].zzzw;
+    oC1       = aCol.aaaa * u_c[2].xxxy;
+    oAlpha    = u_c[3];
+    oClamp    = u_c[4];
+    oFogScale = float4(u_c[5].xyz, u_c[2].z);
+    oRepScale = u_c[6];
+    oRepOff   = u_c[7];
+}
